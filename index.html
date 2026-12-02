@@ -197,6 +197,7 @@
                         @update-tournament-teams="saveTournamentTeams"
                         @update-tournament-games="saveTournamentGames"
                         @update-tournament-ghosts="saveTournamentGhosts"
+                        @update-checked-in="saveTournamentCheckedIn"
                         @regen-games="handleRegenGames"
                     ></component>
 
@@ -481,6 +482,10 @@
                     tournamentSelectedPlayers.value = newList;
                     if (!jsonData.value.tournament) jsonData.value.tournament = { list: [], teams: [], games: [] };
                     jsonData.value.tournament.list = newList.map(p => p.id);
+                    if (jsonData.value.tournament.checkedIn) {
+                        const ids = jsonData.value.tournament.list;
+                        jsonData.value.tournament.checkedIn = jsonData.value.tournament.checkedIn.filter(id => ids.includes(id));
+                    }
                 }
                 syncToCloud();
             };
@@ -552,6 +557,9 @@
                 if (jsonData.value.tournament?.list) {
                     jsonData.value.tournament.list = jsonData.value.tournament.list.filter(id => id !== playerId);
                 }
+                if (jsonData.value.tournament?.checkedIn) {
+                    jsonData.value.tournament.checkedIn = jsonData.value.tournament.checkedIn.filter(id => id !== playerId);
+                }
                 if (jsonData.value.tournament?.teams) {
                     jsonData.value.tournament.teams.forEach(team => {
                         if (team.players) team.players = team.players.filter(id => id !== playerId);
@@ -592,6 +600,9 @@
                     if (jsonData.value.tournament?.list) {
                         const idx = jsonData.value.tournament.list.indexOf(oldId);
                         if (idx !== -1) jsonData.value.tournament.list[idx] = newPlayer.id;
+                    }
+                    if (jsonData.value.tournament?.checkedIn) {
+                        jsonData.value.tournament.checkedIn = jsonData.value.tournament.checkedIn.filter(id => id !== oldId);
                     }
                     if (jsonData.value.tournament?.teams) {
                         jsonData.value.tournament.teams.forEach(team => {
@@ -639,6 +650,7 @@
                     jsonData.value.tournament.list = [];
                     jsonData.value.tournament.teams = [];
                     jsonData.value.tournament.ghosts = [];
+                    jsonData.value.tournament.checkedIn = [];
                     tournamentSelectedPlayers.value = [];
                 }
                 jsonData.value.last_update = new Date().toISOString().split('T')[0];
@@ -696,6 +708,14 @@
                 syncToCloud();
             };
 
+            // Ids of tournament players ticked as here on the Players tab.
+            const saveTournamentCheckedIn = async (ids) => {
+                if (!jsonData.value.tournament) jsonData.value.tournament = { list: [], teams: [], games: [] };
+                jsonData.value.tournament.checkedIn = ids;
+                jsonData.value.last_update = new Date().toISOString().split('T')[0];
+                syncToCloud();
+            };
+
             const saveTournamentGames = async (games) => {
                 if (!jsonData.value.tournament) jsonData.value.tournament = { list: [], teams: [], games: [] };
                 jsonData.value.tournament.games = games;
@@ -724,6 +744,7 @@
                 handleSubstitutePlayer, handleFinalizeSession, handleDeletePlayer,
                 isLoading, isSaving, saveGames, savePairExceptions,
                 saveTournamentTeams, saveTournamentGhosts, saveTournamentGames, handleRegenGames,
+                saveTournamentCheckedIn,
                 modalState, resolveModal, dialog, modalHost,
                 thisYear
             };

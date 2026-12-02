@@ -1,6 +1,6 @@
 const TabSelection = {
     props: ['data', 'selected', 'dialog', 'tournamentMode'],
-	emits: ['update-selected', 'save-new-player', 'edit-player', 'substitute-player', 'finalize-session', 'delete-player'],
+	emits: ['update-selected', 'save-new-player', 'edit-player', 'substitute-player', 'finalize-session', 'delete-player', 'update-checked-in'],
     setup(props, { emit }) {
         const { ref, computed } = Vue; 
         
@@ -97,6 +97,22 @@ const TabSelection = {
             }
             return list;
         });
+
+        // Tournament check-in: tick players off as they arrive. Only needed until
+        // every Round 1 game has started; after that the boxes are hidden.
+        const checkedInIds = computed(() => new Set(props.data?.tournament?.checkedIn || []));
+        const checkInOpen = computed(() => {
+            if (!props.tournamentMode) return false;
+            const round1 = (props.data?.tournament?.games || [])[0];
+            return !round1 || (round1.games || []).some(g => g.status === 'awaiting');
+        });
+        const presentCount = computed(() =>
+            props.selected.filter(p => checkedInIds.value.has(p.id)).length);
+        const toggleCheckIn = (playerId) => {
+            const ids = new Set(checkedInIds.value);
+            if (ids.has(playerId)) ids.delete(playerId); else ids.add(playerId);
+            emit('update-checked-in', [...ids]);
+        };
 
         const levelBadges = [
             { level: 'A', cls: 'bg-success', icon: 'bi-battery-full', label: 'Expert' },
@@ -549,6 +565,10 @@ const TabSelection = {
             filteredPlayers,
             levelCounts,
             levelBadges,
+            checkedInIds,
+            checkInOpen,
+            presentCount,
+            toggleCheckIn,
             sortBy,
             setSort,
             sortedSelected,
@@ -698,6 +718,11 @@ const TabSelection = {
             <div v-if="selected.length > 0">
                 <h5 class="text-secondary border-bottom pb-2 d-flex flex-wrap align-items-center gap-2">
                     <span>Selected Players ({{ selected.length }})</span>
+                    <span v-if="checkInOpen" class="badge rounded-pill"
+                          :class="presentCount === selected.length ? 'bg-success' : 'bg-light text-dark border'"
+                          title="Players ticked as here">
+                        <i class="bi bi-check2-square"></i> {{ presentCount }}/{{ selected.length }} here
+                    </span>
                     <span class="d-flex flex-wrap gap-1">
                         <template v-for="b in levelBadges" :key="b.level">
                             <span class="badge rounded-pill" :class="b.cls" :title="'Class ' + b.level + ' (' + b.label + ') - Male'">
@@ -735,6 +760,13 @@ const TabSelection = {
                     >
                         <div v-if="editingId !== p.id" class="d-flex justify-content-between align-items-center">
                             <div class="d-flex align-items-center me-2" style="min-width: 0;">
+                                <input v-if="checkInOpen" type="checkbox"
+                                       class="form-check-input mt-0 me-2 flex-shrink-0"
+                                       style="width: 1.3em; height: 1.3em; cursor: pointer;"
+                                       :checked="checkedInIds.has(p.id)"
+                                       @change="toggleCheckIn(p.id)"
+                                       :title="checkedInIds.has(p.id) ? 'Here - untick if not' : 'Tick when they arrive'"
+                                       :aria-label="p.name + ' is here'">
                                 <i v-if="p.gender === 'Female'" class="bi bi-gender-female text-danger me-2"></i>
                                 <i v-else class="bi bi-gender-male text-primary me-2"></i>
                                 <span class="position-relative me-2 flex-shrink-0" style="cursor: pointer;" :title="'Class ' + (p.level || 'B') + ' - click to change'" @click.stop="toggleLevelPopup(p.id)">

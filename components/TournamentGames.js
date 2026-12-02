@@ -106,9 +106,38 @@ const TournamentGames = {
                 .sort((a, b) => String(b.finishedAt || '').localeCompare(String(a.finishedAt || '')))
                 .slice(0, FINISHED_SHOWN));
 
-        // Rounds view: on court right now, or not yet.
-        const playerStatusIcon = (p) => activePlayerIds.value.has(p?.id)
-            ? 'bi-activity text-success' : 'bi-hourglass text-secondary';
+        // --- Check-in (ticked on the Players tab) ---------------------------
+        // Only counts once someone has been ticked, so an event run without
+        // check-in behaves exactly as before.
+        const checkedIn = computed(() => new Set(props.data?.tournament?.checkedIn || []));
+        const checkInActive = computed(() => checkedIn.value.size > 0);
+        const isHere = (p) => !p || p.isGhost || checkedIn.value.has(p.id);
+        const missingPlayers = (g) =>
+            [g.pairA?.p1, g.pairA?.p2, g.pairB?.p1, g.pairB?.p2].filter(p => p && !isHere(p));
+        // Round 1 games not started yet show who has arrived.
+        const showPresence = (game, roundNum) =>
+            checkInActive.value && roundNum === 1 && game.status === 'awaiting';
+        const presenceIcon = (p) => isHere(p)
+            ? 'bi-check-circle-fill text-success' : 'bi-circle text-secondary';
+        const allHere = (game, roundNum) =>
+            showPresence(game, roundNum) && missingPlayers(game).length === 0;
+        const checkedInCount = computed(() =>
+            (props.selected || []).filter(p => checkedIn.value.has(p.id)).length);
+
+        // Rounds view: arrived or not (Round 1 before it starts), otherwise
+        // on court right now, or not yet.
+        const playerStatusIcon = (p, game, roundNum) => {
+            if (game && showPresence(game, roundNum)) return presenceIcon(p);
+            return activePlayerIds.value.has(p?.id)
+                ? 'bi-activity text-success' : 'bi-hourglass text-secondary';
+        };
+
+        // Board view: only shows an icon for on-court or checked-in state.
+        const boardIcon = (p, game) => {
+            if (activePlayerIds.value.has(p?.id)) return 'bi-activity text-success';
+            if (showPresence(game, game.roundNum)) return presenceIcon(p);
+            return '';
+        };
 
         const playerLabel = (g, id) => {
             const p = [g.pairA?.p1, g.pairA?.p2, g.pairB?.p1, g.pairB?.p2].find(x => x && x.id === id);
@@ -124,7 +153,10 @@ const TournamentGames = {
                 const busyNames = gamePlayerIds(g)
                     .filter(id => activePlayerIds.value.has(id))
                     .map(id => playerLabel(g, id));
-                return { ...g, busyNames, blocked: busyNames.length > 0 };
+                const missingNames = showPresence(g, g.roundNum)
+                    ? missingPlayers(g).map(p => p.name) : [];
+                return { ...g, busyNames, missingNames,
+                         blocked: busyNames.length > 0 || missingNames.length > 0 };
             });
             const order = (a, b) =>
                 (a.seq ?? a.roundNum * 100 + a.originalGIdx) - (b.seq ?? b.roundNum * 100 + b.originalGIdx);
@@ -302,14 +334,21 @@ const TournamentGames = {
             });
 
             // Put the opening games straight onto courts 1..N and start them.
+            // Once check-in is in use, only Round 1 games whose four players
+            // are all here start; the rest wait in the queue until they arrive.
             planGameOrder(schedule);
             let nextCourt = 1;
-            schedule.flatMap(round => round.games || [])
-                .sort((a, b) => a.seq - b.seq)
-                .forEach(g => {
-                    if (nextCourt <= numCourts.value) {
+            const started = new Set();
+            schedule.flatMap(round => (round.games || []).map(g => ({ g, roundNum: round.roundNumber })))
+                .sort((a, b) => a.g.seq - b.g.seq)
+                .forEach(({ g, roundNum }) => {
+                    const ids = gamePlayerIds(g);
+                    const ready = !ids.some(id => started.has(id)) &&
+                        (!checkInActive.value || (roundNum === 1 && missingPlayers(g).length === 0));
+                    if (nextCourt <= numCourts.value && ready) {
                         g.court = nextCourt++;
                         g.status = 'in_play';
+                        ids.forEach(id => started.add(id));
                     } else {
                         g.court = null;
                     }
@@ -345,6 +384,13 @@ const TournamentGames = {
                     props.dialog.alert("Players on court",
                         `Still playing another game: ${busyIds.map(id => playerLabel(target, id)).join(', ')}.`);
                     return;
+                }
+                const inRound1 = (generatedRounds.value[0]?.games || []).includes(target);
+                const missing = showPresence(target, inRound1 ? 1 : 0) ? missingPlayers(target) : [];
+                if (missing.length) {
+                    const ok = await props.dialog.confirm("Not here yet",
+                        `Not ticked as here: ${missing.map(p => p.name).join(', ')}. Start anyway?`);
+                    if (!ok) return;
                 }
                 target.court = court;
                 target.status = 'in_play';
@@ -500,7 +546,8 @@ const TournamentGames = {
 
         return {
             teams, generatedRounds, errorMsg, showRound, viewMode,
-            activePlayerIds, playerStatusIcon, swapSource, swapSourceLabel,
+            activePlayerIds, playerStatusIcon, boardIcon, allHere,
+            checkInActive, checkedInCount, swapSource, swapSourceLabel,
             activeGame, scoreInputA, scoreInputB,
             hasFinishedGames, numCourts, setNumCourts, freeCourts,
             boardSections, isFullscreen, rootEl, toggleFullscreen,
@@ -519,6 +566,11 @@ const TournamentGames = {
                     <div class="row g-3 align-items-center">
                         <div class="col-md-8">
                             <p class="fw-bold mb-1">Teams: {{ teams.length }} &nbsp;|&nbsp; 3 Rounds (20 min each)</p>
+                            <p v-if="checkInActive" class="small mb-1">
+                                <i class="bi bi-check2-square text-success"></i>
+                                {{ checkedInCount }}/{{ (selected || []).length }} players here.
+                                Only Round 1 games with all four here start straight away.
+                            </p>
                             <p class="text-muted small mb-0">
                                 Mixed doubles (1M + 1F per pair). Each male plays with each female in their team.
                                 Teams play each other once per tournament.
@@ -609,7 +661,10 @@ const TournamentGames = {
                                                     <i class="bi bi-geo-alt-fill"></i> Court {{ game.court }}
                                                 </span>
                                             </strong>
-                                            <span class="badge bg-light text-dark">
+                                            <span v-if="allHere(game, round.roundNumber)" class="badge bg-success">
+                                                <i class="bi bi-check-circle-fill"></i> All here - start
+                                            </span>
+                                            <span v-else class="badge bg-light text-dark">
                                                 {{ game.status === 'in_play' ? 'In Play' : game.status === 'finished' ? 'Finished' : 'Awaiting' }}
                                             </span>
                                         </div>
@@ -634,10 +689,10 @@ const TournamentGames = {
                                                     </div>
                                                     <div>
                                                         <div class="fw-bold small text-truncate">
-                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairA.p1)"></i><i class="bi bi-gender-male text-primary me-1"></i>{{ game.pairA.p1?.name }}
+                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairA.p1, game, round.roundNumber)"></i><i class="bi bi-gender-male text-primary me-1"></i>{{ game.pairA.p1?.name }}
                                                         </div>
                                                         <div class="fw-bold small text-truncate">
-                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairA.p2)"></i><i class="bi bi-gender-female text-danger me-1"></i>{{ game.pairA.p2?.name }}
+                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairA.p2, game, round.roundNumber)"></i><i class="bi bi-gender-female text-danger me-1"></i>{{ game.pairA.p2?.name }}
                                                         </div>
                                                     </div>
                                                 </div>
@@ -666,10 +721,10 @@ const TournamentGames = {
                                                     </div>
                                                     <div>
                                                         <div class="fw-bold small text-truncate">
-                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairB.p1)"></i><i class="bi bi-gender-male text-primary me-1"></i>{{ game.pairB.p1?.name }}
+                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairB.p1, game, round.roundNumber)"></i><i class="bi bi-gender-male text-primary me-1"></i>{{ game.pairB.p1?.name }}
                                                         </div>
                                                         <div class="fw-bold small text-truncate">
-                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairB.p2)"></i><i class="bi bi-gender-female text-danger me-1"></i>{{ game.pairB.p2?.name }}
+                                                            <i class="bi me-1" :class="playerStatusIcon(game.pairB.p2, game, round.roundNumber)"></i><i class="bi bi-gender-female text-danger me-1"></i>{{ game.pairB.p2?.name }}
                                                         </div>
                                                     </div>
                                                 </div>
@@ -717,12 +772,16 @@ const TournamentGames = {
                                         </span>
                                     </div>
                                     <div class="card-body p-2">
-                                        <div v-if="game.blocked" class="text-muted mb-1 text-truncate" style="font-size:0.75rem"
+                                        <div v-if="game.missingNames?.length" class="text-danger mb-1 text-truncate" style="font-size:0.75rem"
+                                             :title="game.missingNames.join(', ')">
+                                            <i class="bi bi-person-exclamation"></i> Not here: {{ game.missingNames.join(', ') }}
+                                        </div>
+                                        <div v-if="game.busyNames?.length" class="text-muted mb-1 text-truncate" style="font-size:0.75rem"
                                              :title="game.busyNames.join(', ')">
                                             <i class="bi bi-hourglass-split"></i> Waiting for {{ game.busyNames.join(', ') }}
                                         </div>
-                                        <div v-else-if="game.blocked === false" class="small text-success mb-1">
-                                            <i class="bi bi-check-circle-fill"></i> Ready
+                                        <div v-if="game.blocked === false" class="small text-success mb-1">
+                                            <i class="bi bi-check-circle-fill"></i> {{ allHere(game, game.roundNum) ? 'All here - tap header to start' : 'Ready' }}
                                         </div>
                                     <div class="d-flex justify-content-between mb-2 p-2 rounded bg-light border-start border-5"
                                          :class="getPairBorderClass(getTeam(game.pairA.teamId)?.color || 'primary')">
@@ -731,11 +790,11 @@ const TournamentGames = {
                                                   :class="getTeamBadgeClass(getTeam(game.pairA.teamId)?.color)"
                                                   style="font-size:0.65rem">{{ getTeam(game.pairA.teamId)?.name }}</span>
                                             <div class="fw-bold small text-truncate">
-                                                <i v-if="activePlayerIds.has(game.pairA.p1?.id)" class="bi bi-activity text-success me-1"></i>
+                                                <i v-if="boardIcon(game.pairA.p1, game)" class="bi me-1" :class="boardIcon(game.pairA.p1, game)"></i>
                                                 <i class="bi bi-gender-male text-primary me-1"></i>{{ game.pairA.p1?.name }}
                                             </div>
                                             <div class="fw-bold small text-truncate">
-                                                <i v-if="activePlayerIds.has(game.pairA.p2?.id)" class="bi bi-activity text-success me-1"></i>
+                                                <i v-if="boardIcon(game.pairA.p2, game)" class="bi me-1" :class="boardIcon(game.pairA.p2, game)"></i>
                                                 <i class="bi bi-gender-female text-danger me-1"></i>{{ game.pairA.p2?.name }}
                                             </div>
                                         </div>
@@ -749,11 +808,11 @@ const TournamentGames = {
                                                   :class="getTeamBadgeClass(getTeam(game.pairB.teamId)?.color)"
                                                   style="font-size:0.65rem">{{ getTeam(game.pairB.teamId)?.name }}</span>
                                             <div class="fw-bold small text-truncate">
-                                                <i v-if="activePlayerIds.has(game.pairB.p1?.id)" class="bi bi-activity text-success me-1"></i>
+                                                <i v-if="boardIcon(game.pairB.p1, game)" class="bi me-1" :class="boardIcon(game.pairB.p1, game)"></i>
                                                 <i class="bi bi-gender-male text-primary me-1"></i>{{ game.pairB.p1?.name }}
                                             </div>
                                             <div class="fw-bold small text-truncate">
-                                                <i v-if="activePlayerIds.has(game.pairB.p2?.id)" class="bi bi-activity text-success me-1"></i>
+                                                <i v-if="boardIcon(game.pairB.p2, game)" class="bi me-1" :class="boardIcon(game.pairB.p2, game)"></i>
                                                 <i class="bi bi-gender-female text-danger me-1"></i>{{ game.pairB.p2?.name }}
                                             </div>
                                         </div>
