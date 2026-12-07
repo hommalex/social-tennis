@@ -12,6 +12,7 @@
     <script src="./assets/js/vue3.js"></script>
     
     <script src="./assets/js/spond.js"></script>
+    <script src="./assets/js/wtn.js"></script>
     <script src="./components/TabSelection.js"></script>
     <script src="./components/TabGames.js"></script>
     <script src="./components/TabResult.js"></script>
@@ -178,6 +179,7 @@
                         @substitute-player="handleSubstitutePlayer"
                         @finalize-session="handleFinalizeSession"
                         @delete-player="handleDeletePlayer"
+                        @update-wtn="handleUpdateWtn"
                     ></component>
 
                     <!-- Tournament Components -->
@@ -194,6 +196,7 @@
                         @substitute-player="handleSubstitutePlayer"
                         @finalize-session="handleFinalizeSession"
                         @delete-player="handleDeletePlayer"
+                        @update-wtn="handleUpdateWtn"
                         @update-tournament-teams="saveTournamentTeams"
                         @update-tournament-games="saveTournamentGames"
                         @update-tournament-ghosts="saveTournamentGhosts"
@@ -546,6 +549,29 @@
                 syncToCloud();
             };
 
+            // WTN link/refresh from the Players tab: [{ id, wtnId, wtnName, wtn }].
+            // wtnId null unlinks. Only the master list and the selected lists
+            // carry it; game copies of a player don't need it.
+            const handleUpdateWtn = (updates) => {
+                const apply = (p, u) => {
+                    if (u.wtnId) {
+                        p.wtnId = u.wtnId;
+                        if (u.wtnName !== undefined) p.wtnName = u.wtnName;
+                        p.wtn = u.wtn || null;
+                    } else {
+                        delete p.wtnId; delete p.wtnName; delete p.wtn;
+                    }
+                };
+                updates.forEach(u => {
+                    [jsonData.value.players, socialSelectedPlayers.value, tournamentSelectedPlayers.value].forEach(list => {
+                        const p = list.find(x => x.id === u.id);
+                        if (p) apply(p, u);
+                    });
+                });
+                jsonData.value.last_update = new Date().toISOString().split('T')[0];
+                syncToCloud();
+            };
+
             const handleDeletePlayer = async (playerId) => {
                 jsonData.value.players = jsonData.value.players.filter(p => p.id !== playerId);
                 socialSelectedPlayers.value = socialSelectedPlayers.value.filter(p => p.id !== playerId);
@@ -741,7 +767,7 @@
                 socialSelectedPlayers, tournamentSelectedPlayers,
                 updateSelectedPlayers, saveNewPlayer,
                 handleEditPlayer, fetchData,
-                handleSubstitutePlayer, handleFinalizeSession, handleDeletePlayer,
+                handleSubstitutePlayer, handleFinalizeSession, handleDeletePlayer, handleUpdateWtn,
                 isLoading, isSaving, saveGames, savePairExceptions,
                 saveTournamentTeams, saveTournamentGhosts, saveTournamentGames, handleRegenGames,
                 saveTournamentCheckedIn,

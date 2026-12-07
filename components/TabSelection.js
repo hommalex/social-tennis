@@ -1,6 +1,6 @@
 const TabSelection = {
     props: ['data', 'selected', 'dialog', 'tournamentMode'],
-	emits: ['update-selected', 'save-new-player', 'edit-player', 'substitute-player', 'finalize-session', 'delete-player', 'update-checked-in'],
+	emits: ['update-selected', 'save-new-player', 'edit-player', 'substitute-player', 'finalize-session', 'delete-player', 'update-checked-in', 'update-wtn'],
     setup(props, { emit }) {
         const { ref, computed } = Vue; 
         
@@ -559,7 +559,109 @@ const TabSelection = {
             props.dialog.alert("Spond", "Signed out of Spond on this device.");
         };
 
+        // --- World Tennis Number ---
+        // Link once (search by name, pick the right person), then refresh every
+        // linked player in one go. The WTN tennisID is stored as player.wtnId.
+        const wtnLinking = ref(null);       // player being linked, or null
+        const wtnTerm = ref("");
+        const wtnNationality = ref("IRL");
+        const wtnRatedOnly = ref(true);
+        const wtnResults = ref([]);
+        const wtnTotal = ref(0);
+        const wtnSearching = ref(false);
+        const wtnSearched = ref(false);
+        const wtnRefreshing = ref(false);
+
+        const runWtnSearch = async () => {
+            if (wtnTerm.value.trim().length < 2) return;
+            wtnSearching.value = true;
+            try {
+                const { total, people } = await WtnClient.search(wtnTerm.value, {
+                    nationality: wtnNationality.value,
+                    ratedOnly: wtnRatedOnly.value,
+                });
+                wtnResults.value = people;
+                wtnTotal.value = total;
+                wtnSearched.value = true;
+            } catch (err) {
+                props.dialog.alert("WTN search failed", err.message || String(err));
+            } finally {
+                wtnSearching.value = false;
+            }
+        };
+
+        const openWtnLink = (player) => {
+            wtnLinking.value = player;
+            wtnTerm.value = player.name || "";
+            wtnResults.value = [];
+            wtnTotal.value = 0;
+            wtnSearched.value = false;
+            runWtnSearch();
+        };
+
+        const closeWtnLink = () => { wtnLinking.value = null; };
+
+        const chooseWtnPerson = (person) => {
+            emit('update-wtn', [{
+                id: wtnLinking.value.id,
+                wtnId: person.tennisId,
+                wtnName: person.name,
+                wtn: person.wtn,
+            }]);
+            closeWtnLink();
+        };
+
+        const unlinkWtn = async (player) => {
+            const ok = await props.dialog.confirm('Unlink WTN',
+                `Remove the World Tennis Number link from ${player.name}?`);
+            if (ok) emit('update-wtn', [{ id: player.id, wtnId: null }]);
+        };
+
+        // Re-reads every linked player in the database, not just tonight's list.
+        const refreshWtn = async () => {
+            const linked = ((props.data && props.data.players) || []).filter(p => p.wtnId);
+            if (!linked.length) {
+                props.dialog.alert("No players linked",
+                    "Link players first: tap the pen next to a player, then \"Link WTN\".");
+                return;
+            }
+            wtnRefreshing.value = true;
+            try {
+                const byId = await WtnClient.getMany(linked.map(p => p.wtnId));
+                const updates = [];
+                const missing = [];
+                let changed = 0;
+                linked.forEach(p => {
+                    const rec = byId.get(p.wtnId);
+                    if (!rec) { missing.push(p.name); return; }
+                    if (!p.wtn || p.wtn.singles !== rec.singles || p.wtn.doubles !== rec.doubles) changed++;
+                    updates.push({ id: p.id, wtnId: p.wtnId, wtn: rec });
+                });
+                if (updates.length) emit('update-wtn', updates);
+                const lines = [`Checked ${linked.length} linked player(s): ${changed} WTN changed.`];
+                if (missing.length) lines.push(`No WTN returned for: ${missing.join(", ")} (kept their last value).`);
+                props.dialog.alert("WTN refreshed", lines.join(" "));
+            } catch (err) {
+                props.dialog.alert("WTN refresh failed", err.message || String(err));
+            } finally {
+                wtnRefreshing.value = false;
+            }
+        };
+
+        const wtnTitle = (p) => {
+            const w = p.wtn || {};
+            const conf = c => (typeof c === 'number' ? ` (confidence ${c}%)` : '');
+            return `World Tennis Number - lower is better\n` +
+                `Singles ${WtnClient.format(w.singles)}${conf(w.singlesConfidence)}\n` +
+                `Doubles ${WtnClient.format(w.doubles)}${conf(w.doublesConfidence)}\n` +
+                `ID ${p.wtnId}` + (w.checkedAt ? ` - checked ${w.checkedAt}` : '');
+        };
+
         return {
+            wtnLinking, wtnTerm, wtnNationality, wtnRatedOnly, wtnResults, wtnTotal,
+            wtnSearching, wtnSearched, wtnRefreshing,
+            runWtnSearch, openWtnLink, closeWtnLink, chooseWtnPerson, unlinkWtn, refreshWtn, wtnTitle,
+            WtnClient,
             searchQuery,
             showDropdown,
             filteredPlayers,
@@ -628,6 +730,11 @@ const TabSelection = {
                         <span v-if="spondBusy" class="spinner-border spinner-border-sm me-1" role="status"></span>
                         <i v-else class="bi bi-cloud-download"></i>
                         {{ spondBusy ? 'Loading...' : 'Import from Spond' }}
+                    </button>
+                    <button class="btn btn-sm btn-outline-primary" @click="refreshWtn" :disabled="wtnRefreshing" title="Re-read the World Tennis Number of every linked player">
+                        <span v-if="wtnRefreshing" class="spinner-border spinner-border-sm me-1" role="status"></span>
+                        <i v-else class="bi bi-arrow-repeat"></i>
+                        {{ wtnRefreshing ? 'Refreshing...' : 'Refresh WTN' }}
                     </button>
                     <button v-if="selected.length > 0" class="btn btn-sm btn-outline-danger" @click="resetAll">
                         <i class="bi bi-trash"></i> Reset All
@@ -787,7 +894,12 @@ const TabSelection = {
                                         </button>
                                     </div>
                                 </span>
-                                <span class="text-truncate" :title="p.name">{{ p.name }}</span>
+                                <div class="d-flex flex-column" style="min-width: 0;">
+                                    <span class="text-truncate" :title="p.name">{{ p.name }}</span>
+                                    <small v-if="p.wtnId" class="text-muted text-truncate" style="font-size: 0.75em; line-height: 1.1;" :title="wtnTitle(p)">
+                                        WTN S {{ WtnClient.format(p.wtn && p.wtn.singles) }} · D {{ WtnClient.format(p.wtn && p.wtn.doubles) }}
+                                    </small>
+                                </div>
                             </div>
 
                             <div class="btn-group flex-shrink-0" role="group" aria-label="Player Actions">
@@ -818,6 +930,17 @@ const TabSelection = {
                                         <option value="B">Class B</option>
                                         <option value="C">Class C</option>
                                     </select>
+                                </div>
+                                <div class="col-12 d-flex flex-wrap align-items-center gap-2 small">
+                                    <template v-if="p.wtnId">
+                                        <span class="text-muted">WTN:</span>
+                                        <span :title="wtnTitle(p)">{{ p.wtnName || p.wtnId }} <span class="text-muted">({{ p.wtnId }})</span></span>
+                                        <button type="button" class="btn btn-sm btn-link p-0" @click="openWtnLink(p)">Change</button>
+                                        <button type="button" class="btn btn-sm btn-link p-0 text-danger" @click="unlinkWtn(p)">Unlink</button>
+                                    </template>
+                                    <button v-else type="button" class="btn btn-sm btn-outline-primary" @click="openWtnLink(p)">
+                                        <i class="bi bi-link-45deg"></i> Link WTN
+                                    </button>
                                 </div>
                                 <div class="col-12 text-end">
                                     <div class="btn-group">
@@ -866,6 +989,59 @@ const TabSelection = {
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-primary" @click="showLevelGuide = false">Got it!</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="wtnLinking" class="modal custom-modal-backdrop" tabindex="-1">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header bg-primary text-white">
+                        <h5 class="modal-title"><i class="bi bi-link-45deg me-2"></i>Link {{ wtnLinking.name }} to WTN</h5>
+                        <button type="button" class="btn-close btn-close-white" @click="closeWtnLink"></button>
+                    </div>
+                    <div class="modal-body">
+                        <form class="d-flex gap-2 mb-2" @submit.prevent="runWtnSearch">
+                            <input type="text" class="form-control form-control-sm" v-model="wtnTerm" placeholder="Name on World Tennis Number">
+                            <select class="form-select form-select-sm" style="max-width: 7rem;" v-model="wtnNationality">
+                                <option value="IRL">Ireland</option>
+                                <option value="GBR">UK</option>
+                                <option value="">Any</option>
+                            </select>
+                            <button type="submit" class="btn btn-sm btn-primary" :disabled="wtnSearching">
+                                <span v-if="wtnSearching" class="spinner-border spinner-border-sm"></span>
+                                <i v-else class="bi bi-search"></i>
+                            </button>
+                        </form>
+                        <div class="form-check small mb-2">
+                            <input class="form-check-input" type="checkbox" id="wtnRatedOnly" v-model="wtnRatedOnly" @change="runWtnSearch">
+                            <label class="form-check-label" for="wtnRatedOnly">Only people with a WTN</label>
+                        </div>
+                        <p v-if="wtnSearched && !wtnResults.length" class="text-muted small mb-0">
+                            Nobody found. Try the surname only, another country, or untick "Only people with a WTN".
+                        </p>
+                        <ul v-if="wtnResults.length" class="list-group">
+                            <li v-for="person in wtnResults" :key="person.tennisId"
+                                class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
+                                :class="{ 'list-group-item-primary': person.tennisId === wtnLinking.wtnId }"
+                                style="cursor: pointer;" @click="chooseWtnPerson(person)">
+                                <span>
+                                    <strong>{{ person.name }}</strong>
+                                    <br><small class="text-muted">{{ person.nationality }}<template v-if="person.birthYear"> · born {{ person.birthYear }}</template><template v-if="person.sex"> · {{ person.sex }}</template> · {{ person.tennisId }}</small>
+                                </span>
+                                <span class="text-end small flex-shrink-0 ms-2">
+                                    S {{ WtnClient.format(person.wtn.singles) }}<br>D {{ WtnClient.format(person.wtn.doubles) }}
+                                </span>
+                            </li>
+                        </ul>
+                        <p v-if="wtnTotal > wtnResults.length" class="text-muted small mt-2 mb-0">
+                            Showing {{ wtnResults.length }} of {{ wtnTotal }}. Type the full name to narrow it down.
+                        </p>
+                    </div>
+                    <div class="modal-footer">
+                        <small class="text-muted me-auto">Lower WTN is better (1 pro – 40 beginner)</small>
+                        <button type="button" class="btn btn-secondary" @click="closeWtnLink">Cancel</button>
                     </div>
                 </div>
             </div>
