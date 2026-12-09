@@ -191,3 +191,23 @@
 .border-teal { border-color: #0f9e8f !important; }
 .bg-purple h1, .bg-purple h2, .bg-purple h3, .bg-purple h4, .bg-purple h5, .bg-purple h6,
 .bg-teal h1, .bg-teal h2, .bg-teal h3, .bg-teal h4, .bg-teal h5, .bg-teal h6 { color: #fff; }
+
+/* Court picker on a game in play: looks like the court badge, opens a list */
+.court-select {
+    display: inline-block;
+    width: auto;
+    padding: 0.1rem 1.6rem 0.1rem 0.45rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.4;
+    color: #fff;
+    background-color: #212529;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23ffffff' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+    background-position: right 0.4rem center;
+    background-size: 10px 8px;
+    border: 0;
+    border-radius: 0.375rem;
+    cursor: pointer;
+    vertical-align: middle;
+}
+.court-select option { color: #212529; background: #fff; }

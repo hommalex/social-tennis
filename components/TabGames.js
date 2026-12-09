@@ -678,6 +678,25 @@ const TabGames = {
             return free.length ? free[0] : null;
         };
 
+        /**
+         * Move a game in play to another court. If a game already holds that
+         * court, the two games trade courts.
+         */
+        const changeCourt = (game, newCourt) => {
+            const target = game.originalRIdx !== undefined
+                ? generatedRounds.value[game.originalRIdx].games[game.originalGIdx]
+                : game;
+            const court = Number(newCourt);
+            if (target.status !== 'in_play' || !court || court === target.court) return;
+            generatedRounds.value.forEach(round => {
+                (round.games || []).forEach(g => {
+                    if (g !== target && g.status === 'in_play' && g.court === court) g.court = target.court;
+                });
+            });
+            target.court = court;
+            emit('update-games', generatedRounds.value);
+        };
+
         const switchStatus = async (game) => {
             // 1. Resolve the Real Game Object
             let targetGame = game;
@@ -1170,7 +1189,7 @@ const TabGames = {
             getHeaderClass,
             courtNumbers,
             occupiedCourts,
-            freeCourts,
+            freeCourts, courtNumbers, changeCourt,
             activePlayerIds,
             activeGame,
             activePair,
@@ -1427,7 +1446,12 @@ const TabGames = {
                                          @click="switchStatus(game)">
                                         <strong>
                                             Round {{ game.roundNum }}
-                                            <span v-if="game.court" class="badge bg-dark ms-1">
+                                            <select v-if="game.status === 'in_play'" class="form-select form-select-sm court-select ms-1"
+                                                    :value="game.court" title="Move to another court (swaps if taken)"
+                                                    @click.stop @change="changeCourt(game, $event.target.value)">
+                                                <option v-for="c in courtNumbers" :key="c" :value="c">Court {{ c }}</option>
+                                            </select>
+                                            <span v-else-if="game.court" class="badge bg-dark ms-1">
                                                 <i class="bi bi-geo-alt-fill"></i> Court {{ game.court }}
                                             </span>
                                         </strong>
