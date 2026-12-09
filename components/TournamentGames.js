@@ -309,29 +309,39 @@ const TournamentGames = {
 
             errorMsg.value = '';
             const numRounds = 3;
-            const teamMatchups = getTeamMatchups([...teams.value], numRounds);
+            // Every round-robin round (one per opponent), so each class can
+            // start from a different one.
+            const numTeams = teams.value.length;
+            const allMatchups = getTeamMatchups([...teams.value], numTeams % 2 ? numTeams : numTeams - 1);
             const schedule = [];
 
-            teamMatchups.forEach((roundMatchups, rIdx) => {
+            for (let rIdx = 0; rIdx < numRounds; rIdx++) {
+                const pairsByTeam = new Map(teams.value.map(t => [t.id, getTeamPairings(t, rIdx)]));
+                const numClasses = Math.max(...[...pairsByTeam.values()].map(p => p.length));
                 const roundGames = [];
-                roundMatchups.forEach(([teamA, teamB]) => {
-                    const pairsA = getTeamPairings(teamA, rIdx);
-                    const pairsB = getTeamPairings(teamB, rIdx);
-                    const numGames = Math.min(pairsA.length, pairsB.length);
-                    for (let g = 0; g < numGames; g++) {
+                // Pairs still meet the same class (1st vs 1st, 2nd vs 2nd...),
+                // but each class follows the round robin from a different
+                // starting point, so in one round a team's pairs face several
+                // teams instead of the whole team facing one other team.
+                for (let g = 0; g < numClasses; g++) {
+                    const matchups = allMatchups[(rIdx + g) % allMatchups.length];
+                    matchups.forEach(([teamA, teamB]) => {
+                        const pairA = pairsByTeam.get(teamA.id)[g];
+                        const pairB = pairsByTeam.get(teamB.id)[g];
+                        if (!pairA || !pairB) return;
                         roundGames.push({
                             id: Math.random().toString(36).substr(2, 9),
                             type: 'doubles',
-                            pairA: pairsA[g],
-                            pairB: pairsB[g],
+                            pairA,
+                            pairB,
                             status: 'awaiting',
                             scoreA: 0,
                             scoreB: 0
                         });
-                    }
-                });
+                    });
+                }
                 schedule.push({ roundNumber: rIdx + 1, games: roundGames, sitOuts: [] });
-            });
+            }
 
             // Put the opening games straight onto courts 1..N and start them.
             // Once check-in is in use, only Round 1 games whose four players
