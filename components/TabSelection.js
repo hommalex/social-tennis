@@ -327,7 +327,7 @@ const TabSelection = {
 		const resetAll = async () => {
             const confirmed = await props.dialog.confirm(
                 'Finalize Session',
-                'This will calculate player stats, update their history, and clear the current list. Are you sure?'
+                'This will calculate player stats, update their club numbers, and clear the current list. Are you sure?'
             );
             
             if(!confirmed) return;
@@ -360,6 +360,11 @@ const TabSelection = {
                     });
                 }
             });
+
+            // 2b. Move each player's club number from this session's scores. Done
+            //     before the classes below are reassigned, so a first-timer's
+            //     starting number comes from the class they played in.
+            ClubNumber.applySession(roundsData, props.data?.players || []);
 
             // 3. Rank players who actually played by their session score (the final table)
             //    and split them into equal groups, one per class in use, to reassign
@@ -681,6 +686,12 @@ const TabSelection = {
             }
         };
 
+        // Club number tooltip. No games yet means it is still the starting number.
+        const clubTitle = (p) => p.clubGames
+            ? `Club number from ${p.clubGames} scored game(s). Lower is better.`
+            : `* Starting number (${p.wtn && (p.wtn.doubles ?? p.wtn.singles) != null ? 'from WTN' : 'from class ' + (p.level || 'B')}): ` +
+              `it moves once their scored games are finalized. Lower is better.`;
+
         const wtnTitle = (p) => {
             const w = p.wtn || {};
             const conf = c => (typeof c === 'number' ? ` (confidence ${c}%)` : '');
@@ -694,7 +705,7 @@ const TabSelection = {
             wtnLinking, wtnTerm, wtnNationality, wtnRatedOnly, wtnResults, wtnTotal,
             wtnSearching, wtnSearched, wtnRefreshing,
             runWtnSearch, openWtnLink, closeWtnLink, chooseWtnPerson, unlinkWtn, refreshWtn, wtnTitle,
-            WtnClient,
+            WtnClient, ClubNumber, clubTitle,
             searchQuery,
             showDropdown,
             filteredPlayers,
@@ -938,8 +949,9 @@ const TabSelection = {
                                 </span>
                                 <div class="d-flex flex-column" style="min-width: 0;">
                                     <span class="text-truncate" :title="p.name">{{ p.name }}</span>
-                                    <small v-if="p.wtnId" class="text-muted text-truncate" style="font-size: 0.75em; line-height: 1.1;" :title="wtnTitle(p)">
-                                        WTN S {{ WtnClient.format(p.wtn && p.wtn.singles) }} · D {{ WtnClient.format(p.wtn && p.wtn.doubles) }}
+                                    <small class="text-muted text-truncate" style="font-size: 0.75em; line-height: 1.1;">
+                                        <span :title="clubTitle(p)">Club {{ ClubNumber.format(ClubNumber.current(p)) }}<span v-if="!p.clubGames">*</span></span>
+                                        <span v-if="p.wtnId" :title="wtnTitle(p)"> · WTN S {{ WtnClient.format(p.wtn && p.wtn.singles) }} · D {{ WtnClient.format(p.wtn && p.wtn.doubles) }}</span>
                                     </small>
                                 </div>
                             </div>
