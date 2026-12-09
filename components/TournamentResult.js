@@ -51,10 +51,7 @@ const TournamentResult = {
                     played: teamPlayed[team.id] || 0,
                     members
                 };
-            }).sort((a, b) => {
-                if (b.wins !== a.wins) return b.wins - a.wins;
-                return b.totalScore - a.totalScore;
-            });
+            }).sort((a, b) => b.totalScore - a.totalScore); // ranked on points only, wins don't count
         });
 
         return { teamStandings };
