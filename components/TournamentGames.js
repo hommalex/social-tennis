@@ -408,6 +408,7 @@ const TournamentGames = {
                 target.scoreB = 0;
                 target.court = null;
                 target.finishedAt = null;
+                target.noScore = false;
             }
             calculateActivePlayers();
             emit('update-tournament-games', generatedRounds.value);
@@ -429,7 +430,30 @@ const TournamentGames = {
             activeGame.value.scoreB = parseInt(scoreInputB.value) || 0;
             activeGame.value.status = 'finished';
             activeGame.value.finishedAt = new Date().toISOString();
+            activeGame.value.noScore = false;
             activeGame.value = null;
+            calculateActivePlayers();
+            emit('update-tournament-games', generatedRounds.value);
+        };
+
+        /**
+         * End a game that was played but whose score nobody recorded. It frees
+         * the court and counts as played, with no games and no win for either
+         * team. A score can still be added later from the score buttons.
+         */
+        const finishWithoutScore = async (game) => {
+            const target = game.originalRIdx !== undefined
+                ? generatedRounds.value[game.originalRIdx].games[game.originalGIdx]
+                : game;
+            if (target.status !== 'in_play') return;
+            const ok = await props.dialog.confirm("Finish without score",
+                `Free court ${target.court} and mark this game finished with no score?`);
+            if (!ok) return;
+            target.scoreA = 0;
+            target.scoreB = 0;
+            target.noScore = true;
+            target.status = 'finished';
+            target.finishedAt = new Date().toISOString();
             calculateActivePlayers();
             emit('update-tournament-games', generatedRounds.value);
         };
@@ -487,7 +511,8 @@ const TournamentGames = {
             } catch { return 'Pair'; }
         });
 
-        const getHeaderClass = (status) => {
+        const getHeaderClass = (status, noScore) => {
+            if (status === 'finished' && noScore) return 'bg-danger text-white';
             if (status === 'in_play') return 'bg-success text-white';
             if (status === 'finished') return 'bg-dark text-white';
             return 'bg-secondary text-dark';
@@ -552,7 +577,7 @@ const TournamentGames = {
             hasFinishedGames, numCourts, setNumCourts, freeCourts,
             boardSections, isFullscreen, rootEl, toggleFullscreen,
             generateSchedule, resetGames, switchStatus,
-            openScoreModal, saveScore, handlePairSwap,
+            openScoreModal, saveScore, finishWithoutScore, handlePairSwap,
             getHeaderClass, getTeamBadgeClass, getPairBorderClass, getBorderStyle,
             getTeam, getPlayer
         };
@@ -651,7 +676,7 @@ const TournamentGames = {
                                         <!-- Game header: click to cycle status -->
                                         <div class="card-header py-1 d-flex justify-content-between"
                                              style="cursor:pointer"
-                                             :class="getHeaderClass(game.status)"
+                                             :class="getHeaderClass(game.status, game.noScore)"
                                              @click="switchStatus(game)">
                                             <strong class="small">
                                                 {{ getTeam(game.pairA.teamId)?.name || 'Team A' }}
@@ -698,7 +723,7 @@ const TournamentGames = {
                                                 </div>
                                                 <div class="text-end flex-shrink-0 ms-2">
                                                     <button type="button" class="btn btn-outline-secondary btn-lg"
-                                                            @click.stop="openScoreModal(game)">{{ game.scoreA }}</button>
+                                                            @click.stop="openScoreModal(game)">{{ game.noScore ? '–' : game.scoreA }}</button>
                                                 </div>
                                             </div>
 
@@ -730,7 +755,7 @@ const TournamentGames = {
                                                 </div>
                                                 <div class="text-end flex-shrink-0 ms-2">
                                                     <button type="button" class="btn btn-outline-secondary btn-lg"
-                                                            @click.stop="openScoreModal(game)">{{ game.scoreB }}</button>
+                                                            @click.stop="openScoreModal(game)">{{ game.noScore ? '–' : game.scoreB }}</button>
                                                 </div>
                                             </div>
                                         </div>
@@ -759,7 +784,7 @@ const TournamentGames = {
                                 <div class="card h-100 border-secondary shadow-sm">
                                     <div class="card-header py-1 d-flex justify-content-between align-items-center"
                                          style="cursor:pointer"
-                                         :class="getHeaderClass(game.status)"
+                                         :class="getHeaderClass(game.status, game.noScore)"
                                          @click="switchStatus(game)">
                                         <strong class="small">
                                             R{{ game.roundNum }}
@@ -799,7 +824,7 @@ const TournamentGames = {
                                             </div>
                                         </div>
                                         <button type="button" class="btn btn-outline-secondary btn-lg flex-shrink-0 ms-2"
-                                                @click.stop="openScoreModal(game)">{{ game.scoreA }}</button>
+                                                @click.stop="openScoreModal(game)">{{ game.noScore ? '–' : game.scoreA }}</button>
                                     </div>
                                     <div class="d-flex justify-content-between p-2 rounded bg-light border-start border-5"
                                          :class="getPairBorderClass(getTeam(game.pairB.teamId)?.color || 'danger')">
@@ -817,7 +842,15 @@ const TournamentGames = {
                                             </div>
                                         </div>
                                         <button type="button" class="btn btn-outline-secondary btn-lg flex-shrink-0 ms-2"
-                                                @click.stop="openScoreModal(game)">{{ game.scoreB }}</button>
+                                                @click.stop="openScoreModal(game)">{{ game.noScore ? '–' : game.scoreB }}</button>
+                                    </div>
+                                    <button v-if="game.status === 'in_play'" type="button"
+                                            class="btn btn-sm btn-outline-secondary w-100 mt-2"
+                                            @click.stop="finishWithoutScore(game)">
+                                        <i class="bi bi-flag"></i> Finish without score
+                                    </button>
+                                    <div v-else-if="game.noScore" class="small text-muted text-center mt-2">
+                                        <i class="bi bi-dash-circle"></i> No score recorded
                                     </div>
                                     </div>
                                 </div>

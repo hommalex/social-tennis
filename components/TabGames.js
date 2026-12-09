@@ -706,6 +706,7 @@ const TabGames = {
                 targetGame.scoreB = 0;
                 targetGame.court = null;
                 targetGame.finishedAt = null;
+                targetGame.noScore = false;
             }
 
             calculateActivePlayers();
@@ -733,9 +734,32 @@ const TabGames = {
             }
             activeGame.value.status = 'finished';
             activeGame.value.finishedAt = new Date().toISOString();
+            activeGame.value.noScore = false;
 
             activeGame.value = null;
             activePair.value = null;
+            calculateActivePlayers();
+            emit('update-games', generatedRounds.value);
+        };
+
+        /**
+         * End a game that was played but whose score nobody recorded. It frees
+         * the court and counts as played, with no points for either side.
+         * A score can still be added later from the score buttons.
+         */
+        const finishWithoutScore = async (game) => {
+            const target = game.originalRIdx !== undefined && game.originalGIdx !== undefined
+                ? generatedRounds.value[game.originalRIdx].games[game.originalGIdx]
+                : game;
+            if (target.status !== 'in_play') return;
+            const ok = await props.dialog.confirm("Finish without score",
+                `Free court ${target.court} and mark this game finished with no score?`);
+            if (!ok) return;
+            target.scoreA = 0;
+            target.scoreB = 0;
+            target.noScore = true;
+            target.status = 'finished';
+            target.finishedAt = new Date().toISOString();
             calculateActivePlayers();
             emit('update-games', generatedRounds.value);
         };
@@ -773,7 +797,8 @@ const TabGames = {
             });
         });
 
-		const getHeaderClass = (status) => {
+		const getHeaderClass = (status, noScore) => {
+			if (status === 'finished' && noScore) return 'bg-danger text-white';
 			switch (status) {
 				case 'in_play': return 'bg-success text-white'; 
 				case 'finished': return 'bg-dark text-white'; 
@@ -1145,6 +1170,7 @@ const TabGames = {
             activeGame,
             activePair,
             saveScore,
+            finishWithoutScore,
             conflictedPlayerIds,
             conflictMsg,
             addPairExceptions,
@@ -1292,7 +1318,7 @@ const TabGames = {
                                     <div class="col" v-for="(game, gIdx) in round.games" :key="game.id">
                                         <div class="card h-100 border-secondary shadow-sm">
                                             <div class="card-header py-1 d-flex justify-content-between align-items-center cursor-pointer" 
-                                                 :class="getHeaderClass(game.status)" 
+                                                 :class="getHeaderClass(game.status, game.noScore)" 
                                                  @click="switchStatus(game)">
                                                 <strong>
                                                     Game {{ gIdx + 1 }}
@@ -1323,7 +1349,7 @@ const TabGames = {
                                                         </span>
                                                     </div>
                                                     <div class="text-end mt-2 flex-shrink-0">
-                                                        <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'A')">{{ game.scoreA }}</button>
+                                                        <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'A')">{{ game.noScore ? '–' : game.scoreA }}</button>
                                                     </div>
                                                 </div>
                                                 <div class="d-flex justify-content-between p-2 rounded bg-light border-start border-5 border-danger">
@@ -1344,7 +1370,7 @@ const TabGames = {
                                                         </span>
                                                     </div>
                                                     <div class="text-end mt-2 flex-shrink-0">
-                                                        <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'B')">{{ game.scoreB }}</button>
+                                                        <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'B')">{{ game.noScore ? '–' : game.scoreB }}</button>
                                                     </div>
                                                 </div>
                                             </div>
@@ -1392,7 +1418,7 @@ const TabGames = {
                             <div v-for="game in section.games" :key="game.id">
                                 <div class="card h-100 border-secondary shadow-sm">
                                     <div class="card-header py-1 d-flex justify-content-between align-items-center cursor-pointer" 
-                                         :class="getHeaderClass(game.status)" 
+                                         :class="getHeaderClass(game.status, game.noScore)" 
                                          @click="switchStatus(game)">
                                         <strong>
                                             Round {{ game.roundNum }}
@@ -1419,7 +1445,7 @@ const TabGames = {
                                                 </span>
                                             </div>
                                             <div class="text-end mt-2 flex-shrink-0">
-                                                <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'A')">{{ game.scoreA }}</button>
+                                                <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'A')">{{ game.noScore ? '–' : game.scoreA }}</button>
                                             </div>
                                         </div>
                                         <div class="d-flex justify-content-between p-2 rounded bg-light border-start border-5 border-danger">
@@ -1436,8 +1462,16 @@ const TabGames = {
                                                 </span>
                                             </div>
                                             <div class="text-end mt-2 flex-shrink-0">
-                                                <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'B')">{{ game.scoreB }}</button>
+                                                <button type="button" class="btn btn-outline-secondary btn-lg" @click.stop="openScoreModal(game, 'B')">{{ game.noScore ? '–' : game.scoreB }}</button>
                                             </div>
+                                        </div>
+                                        <button v-if="game.status === 'in_play'" type="button"
+                                                class="btn btn-sm btn-outline-secondary w-100 mt-2"
+                                                @click.stop="finishWithoutScore(game)">
+                                            <i class="bi bi-flag"></i> Finish without score
+                                        </button>
+                                        <div v-else-if="game.noScore" class="small text-muted text-center mt-2">
+                                            <i class="bi bi-dash-circle"></i> No score recorded
                                         </div>
                                     </div>
                                 </div>
@@ -1487,7 +1521,7 @@ const TabGames = {
                     <div class="modal-body p-2">
                         <div v-for="r in focusPlayerRounds" :key="'fp' + r.roundNumber" class="card mb-2 border-secondary">
                             <div class="card-header py-1 d-flex justify-content-between align-items-center"
-                                 :class="r.sittingOut ? 'bg-warning text-dark' : getHeaderClass(r.game.status)">
+                                 :class="r.sittingOut ? 'bg-warning text-dark' : getHeaderClass(r.game.status, r.game.noScore)">
                                 <strong>
                                     Round {{ r.roundNumber }}
                                     <span v-if="!r.sittingOut && r.game.court" class="badge bg-dark ms-1">
