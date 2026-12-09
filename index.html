@@ -105,7 +105,7 @@
                 <i class="bi bi-trophy fs-4 me-3"></i>
                 <span>
                     <strong class="d-block">Team Tournament</strong>
-                    <small class="text-muted" style="font-size:0.75rem">Team event · 3 rounds</small>
+                    <small class="text-muted" style="font-size:0.75rem">Team event · {{ tournamentRounds }} rounds</small>
                 </span>
             </button>
         </div>
@@ -201,6 +201,7 @@
                         @update-tournament-games="saveTournamentGames"
                         @update-tournament-ghosts="saveTournamentGhosts"
                         @update-checked-in="saveTournamentCheckedIn"
+                        @update-team-size="saveTournamentTeamSize"
                         @regen-games="handleRegenGames"
                     ></component>
 
@@ -363,6 +364,12 @@
 
             // For tournament mode: expose tournament.games as current.games so TabSelection
             // active-player detection works correctly
+            // Team format: 6 a side (3M + 3F, 3 rounds) or 8 a side (4M + 4F,
+            // 4 rounds). Each man partners each woman of his team once, so the
+            // number of rounds is half the team size.
+            const tournamentTeamSize = computed(() => jsonData.value.tournament?.teamSize === 8 ? 8 : 6);
+            const tournamentRounds = computed(() => tournamentTeamSize.value / 2);
+
             const tournamentData = computed(() => {
                 const t = jsonData.value.tournament || { list: [], teams: [], games: [] };
                 return {
@@ -370,7 +377,7 @@
                     current: {
                         games: t.games || [],
                         list: t.list || [],
-                        numOfRounds: 3,
+                        numOfRounds: tournamentRounds.value,
                         gamesPerMatch: 7
                     },
                     tournament: t
@@ -749,6 +756,17 @@
                 syncToCloud();
             };
 
+            // Teams and matches are built for one format, so changing it clears them.
+            const saveTournamentTeamSize = async (size) => {
+                if (!jsonData.value.tournament) jsonData.value.tournament = { list: [], teams: [], games: [] };
+                jsonData.value.tournament.teamSize = size;
+                jsonData.value.tournament.teams = [];
+                jsonData.value.tournament.ghosts = [];
+                jsonData.value.tournament.games = [];
+                jsonData.value.last_update = new Date().toISOString().split('T')[0];
+                syncToCloud();
+            };
+
             const handleRegenGames = () => {
                 if (!jsonData.value.tournament) return;
                 // Clear games so TournamentGames watcher triggers auto-regeneration
@@ -770,7 +788,7 @@
                 handleSubstitutePlayer, handleFinalizeSession, handleDeletePlayer, handleUpdateWtn,
                 isLoading, isSaving, saveGames, savePairExceptions,
                 saveTournamentTeams, saveTournamentGhosts, saveTournamentGames, handleRegenGames,
-                saveTournamentCheckedIn,
+                saveTournamentCheckedIn, saveTournamentTeamSize, tournamentRounds,
                 modalState, resolveModal, dialog, modalHost,
                 thisYear
             };

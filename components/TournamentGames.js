@@ -14,16 +14,18 @@ const TournamentGames = {
         const scoreInputA = ref(0);
         const scoreInputB = ref(0);
 
-        // Map player level (A best, B mid, C lowest) to a numeric strength score.
+        // Map player level (A best ... D lowest) to a numeric strength score.
         // Ghost placeholders have no level and count as the weakest.
         const getScore = (p) => {
             if (!p || p.isGhost) return 0;
-            if (p.level === 'A') return 3;
-            if (p.level === 'C') return 1;
-            return 2; // 'B' or unset
+            return { A: 4, B: 3, C: 2, D: 1 }[p.level] || 3; // unset counts as B
         };
 
         const teams = computed(() => props.data?.tournament?.teams || []);
+
+        // Teams of 6 play 3 rounds, teams of 8 play 4: each man partners each
+        // woman of his team once.
+        const numRounds = computed(() => props.data?.tournament?.teamSize === 8 ? 4 : 3);
         const allPlayers = computed(() => [
             ...(props.data?.players || []),
             ...(props.data?.tournament?.ghosts || [])
@@ -308,14 +310,14 @@ const TournamentGames = {
             }
 
             errorMsg.value = '';
-            const numRounds = 3;
+            const rounds = numRounds.value;
             // Every round-robin round (one per opponent), so each class can
             // start from a different one.
             const numTeams = teams.value.length;
             const allMatchups = getTeamMatchups([...teams.value], numTeams % 2 ? numTeams : numTeams - 1);
             const schedule = [];
 
-            for (let rIdx = 0; rIdx < numRounds; rIdx++) {
+            for (let rIdx = 0; rIdx < rounds; rIdx++) {
                 const pairsByTeam = new Map(teams.value.map(t => [t.id, getTeamPairings(t, rIdx)]));
                 const numClasses = Math.max(...[...pairsByTeam.values()].map(p => p.length));
                 const roundGames = [];
@@ -580,7 +582,7 @@ const TournamentGames = {
         onUnmounted(() => document.removeEventListener('fullscreenchange', syncFullscreen));
 
         return {
-            teams, generatedRounds, errorMsg, showRound, viewMode,
+            teams, numRounds, generatedRounds, errorMsg, showRound, viewMode,
             activePlayerIds, playerStatusIcon, boardIcon, allHere,
             checkInActive, checkedInCount, swapSource, swapSourceLabel,
             activeGame, scoreInputA, scoreInputB,
@@ -600,7 +602,7 @@ const TournamentGames = {
                 <div v-if="generatedRounds.length === 0">
                     <div class="row g-3 align-items-center">
                         <div class="col-md-8">
-                            <p class="fw-bold mb-1">Teams: {{ teams.length }} &nbsp;|&nbsp; 3 Rounds (20 min each)</p>
+                            <p class="fw-bold mb-1">Teams: {{ teams.length }} &nbsp;|&nbsp; {{ numRounds }} Rounds (20 min each)</p>
                             <p v-if="checkInActive" class="small mb-1">
                                 <i class="bi bi-check2-square text-success"></i>
                                 {{ checkedInCount }}/{{ (selected || []).length }} players here.

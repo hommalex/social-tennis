@@ -1,6 +1,6 @@
 const TabSelection = {
     props: ['data', 'selected', 'dialog', 'tournamentMode'],
-	emits: ['update-selected', 'save-new-player', 'edit-player', 'substitute-player', 'finalize-session', 'delete-player', 'update-checked-in', 'update-wtn'],
+	emits: ['update-selected', 'save-new-player', 'edit-player', 'substitute-player', 'finalize-session', 'delete-player', 'update-checked-in', 'update-wtn', 'update-team-size'],
     setup(props, { emit }) {
         const { ref, computed } = Vue; 
         
@@ -64,12 +64,50 @@ const TabSelection = {
             );
         });
 
+        // Player classes, best first. Social mode and teams of 6 use A-C; teams
+        // of 8 add D, so each class fills one pair slot (1M + 1F) per team.
+        const ALL_LEVELS = [
+            { level: 'A', color: 'success',   icon: 'bi-battery-full', label: 'Expert' },
+            { level: 'B', color: 'info',      icon: 'bi-battery-half', label: 'Intermediate' },
+            { level: 'C', color: 'secondary', icon: 'bi-battery',      label: 'Beginner' },
+            { level: 'D', color: 'danger',    icon: 'bi-battery',      label: 'Novice' },
+        ];
+
+        // Team tournament format, kept with the tournament: 6 or 8 per team.
+        const teamSize = computed(() => props.data?.tournament?.teamSize === 8 ? 8 : 6);
+        const levelOptions = computed(() =>
+            ALL_LEVELS.slice(0, props.tournamentMode && teamSize.value === 8 ? 4 : 3));
+
+        // The class a player counts as here: unset is B, and D counts as C
+        // wherever only three classes are in use.
+        const shownLevel = (p) => {
+            const lvl = p?.level || 'B';
+            return levelOptions.value.some(o => o.level === lvl) ? lvl : 'C';
+        };
+        const levelInfo = (lvl) => ALL_LEVELS.find(o => o.level === lvl) || ALL_LEVELS[1];
+
+        const setTeamSize = async (size) => {
+            if (size === teamSize.value) return;
+            const t = props.data?.tournament || {};
+            const games = t.games || [];
+            if (games.some(r => (r.games || []).some(g => g.status === 'finished'))) {
+                props.dialog.alert('Format Locked', 'Matches have already been scored. Finalize or reset the tournament before changing the team format.');
+                return;
+            }
+            if ((t.teams || []).length || games.length) {
+                const ok = await props.dialog.confirm('Change Team Format',
+                    'Teams and matches were made for the current format and will be cleared. Continue?');
+                if (!ok) return;
+            }
+            emit('update-team-size', size);
+        };
+
         // Class x gender breakdown for the selected list header
         const levelCounts = computed(() => {
-            const counts = { A: { M: 0, F: 0 }, B: { M: 0, F: 0 }, C: { M: 0, F: 0 } };
+            const counts = {};
+            levelOptions.value.forEach(o => { counts[o.level] = { M: 0, F: 0 }; });
             props.selected.forEach(p => {
-                const lvl = p.level || 'B';
-                if (counts[lvl]) counts[lvl][p.gender === 'Female' ? 'F' : 'M']++;
+                counts[shownLevel(p)][p.gender === 'Female' ? 'F' : 'M']++;
             });
             return counts;
         });
@@ -86,7 +124,7 @@ const TabSelection = {
         const sortedSelected = computed(() => {
             const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
             const genderRank = p => (p.gender === 'Female' ? 1 : 0);
-            const levelRank = p => ({ A: 0, B: 1, C: 2 }[p.level || 'B'] ?? 1);
+            const levelRank = p => 'ABCD'.indexOf(shownLevel(p));
             const list = [...props.selected];
             if (sortBy.value === 'gender') {
                 list.sort((a, b) => genderRank(a) - genderRank(b) || levelRank(a) - levelRank(b) || byName(a, b));
@@ -114,11 +152,8 @@ const TabSelection = {
             emit('update-checked-in', [...ids]);
         };
 
-        const levelBadges = [
-            { level: 'A', cls: 'bg-success', icon: 'bi-battery-full', label: 'Expert' },
-            { level: 'B', cls: 'bg-info', icon: 'bi-battery-half', label: 'Intermediate' },
-            { level: 'C', cls: 'bg-secondary', icon: 'bi-battery', label: 'Beginner' },
-        ];
+        const levelBadges = computed(() =>
+            levelOptions.value.map(o => ({ ...o, cls: 'bg-' + o.color })));
 
         const isAlreadySelected = (playerId) => {
             return props.selected.some(sel => sel.id === playerId);
@@ -199,7 +234,7 @@ const TabSelection = {
             editingId.value = player.id;
             editName.value = player.name;
             editGender.value = player.gender || 'Male';
-            editLevel.value = player.level || 'B';
+            editLevel.value = shownLevel(player);
         };
 
         const cancelEdit = () => {
@@ -327,18 +362,16 @@ const TabSelection = {
             });
 
             // 3. Rank players who actually played by their session score (the final table)
-            //    and split them into 3 equal groups to reassign their level.
-            //    Top third -> A, middle third -> B, bottom third -> C.
+            //    and split them into equal groups, one per class in use, to reassign
+            //    their level: thirds A/B/C, or quarters A/B/C/D for teams of 8.
             const ranked = props.selected
                 .filter(p => (sessionGamesPlayed[p.id] || 0) > 0)
                 .sort((a, b) => (sessionScores[b.id] || 0) - (sessionScores[a.id] || 0));
 
             const total = ranked.length;
+            const classes = levelOptions.value.map(o => o.level);
             ranked.forEach((p, index) => {
-                const group = Math.floor((index / total) * 3); // Results in 0, 1, or 2
-                if (group === 0) p.level = 'A';
-                else if (group === 1) p.level = 'B';
-                else p.level = 'C';
+                p.level = classes[Math.floor((index / total) * classes.length)];
             });
 
             // 4. Emit event to Parent to save everything and clear selection
@@ -667,6 +700,11 @@ const TabSelection = {
             filteredPlayers,
             levelCounts,
             levelBadges,
+            levelOptions,
+            shownLevel,
+            levelInfo,
+            teamSize,
+            setTeamSize,
             checkedInIds,
             checkInOpen,
             presentCount,
@@ -742,6 +780,18 @@ const TabSelection = {
                 </div>
             </div>
             
+            <div v-if="tournamentMode" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                <span class="fw-bold">Team format:</span>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Team format">
+                    <button type="button" class="btn" :class="teamSize === 6 ? 'btn-success' : 'btn-outline-success'" @click="setTeamSize(6)">
+                        Teams of 6 <span class="small">(3M + 3F) · 3 rounds</span>
+                    </button>
+                    <button type="button" class="btn" :class="teamSize === 8 ? 'btn-success' : 'btn-outline-success'" @click="setTeamSize(8)">
+                        Teams of 8 <span class="small">(4M + 4F) · 4 rounds</span>
+                    </button>
+                </div>
+            </div>
+
             <div v-if="switchingPlayer" class="alert alert-warning d-flex justify-content-between align-items-center">
                 <span>
                     <i class="bi bi-arrow-left-right"></i> 
@@ -771,7 +821,7 @@ const TabSelection = {
                     >
                 </div>
                 <small v-if="selected.length > 0" class="form-text text-muted"> 
-                    <template v-if="tournamentMode">Aim for an equal number of Class A, Class B, and Class C players. (e.g., 8 Class A, 8 Class B, 8 Class C).</template><template v-else>Aim for roughly 25% Class A, 50% Class B, and 25% Class C players. (e.g., 5 Class A, 10 Class B, 5 Class C).</template>
+                    <template v-if="tournamentMode && teamSize === 8">Aim for an equal number of Class A, Class B, Class C, and Class D players. (e.g., 8 Class A, 8 Class B, 8 Class C, 8 Class D).</template><template v-else-if="tournamentMode">Aim for an equal number of Class A, Class B, and Class C players. (e.g., 8 Class A, 8 Class B, 8 Class C).</template><template v-else>Aim for roughly 25% Class A, 50% Class B, and 25% Class C players. (e.g., 5 Class A, 10 Class B, 5 Class C).</template>
                 </small>
 
                 <ul class="list-group autocomplete-list" v-if="showDropdown && filteredPlayers.length > 0">
@@ -807,9 +857,7 @@ const TabSelection = {
                             </div>
                             <div class="col-md-4">
                                 <select class="form-select form-select-sm" v-model="newPlayerLevel">
-                                    <option value="A">Class A (Expert)</option>
-                                    <option value="B">Class B (Interm.)</option>
-                                    <option value="C">Class C (Beginner)</option>
+                                    <option v-for="o in levelOptions" :key="o.level" :value="o.level">Class {{ o.level }} ({{ o.label }})</option>
                                 </select>
                             </div>
                             <div class="col-md-4">
@@ -876,21 +924,15 @@ const TabSelection = {
                                        :aria-label="p.name + ' is here'">
                                 <i v-if="p.gender === 'Female'" class="bi bi-gender-female text-danger me-2"></i>
                                 <i v-else class="bi bi-gender-male text-primary me-2"></i>
-                                <span class="position-relative me-2 flex-shrink-0" style="cursor: pointer;" :title="'Class ' + (p.level || 'B') + ' - click to change'" @click.stop="toggleLevelPopup(p.id)">
-                                    <i v-if="p.level === 'A'" class="bi bi-battery-full text-success" title="Class A - click to change"></i>
-                                    <i v-else-if="p.level === 'C'" class="bi bi-battery text-secondary" title="Class C - click to change"></i>
-                                    <i v-else class="bi bi-battery-half text-info" title="Class B - click to change"></i>
+                                <span class="position-relative me-2 flex-shrink-0" style="cursor: pointer;" :title="'Class ' + shownLevel(p) + ' - click to change'" @click.stop="toggleLevelPopup(p.id)">
+                                    <i class="bi" :class="[levelInfo(shownLevel(p)).icon, 'text-' + levelInfo(shownLevel(p)).color]"></i>
 
                                     <div v-if="levelPopupId === p.id" class="level-popup-backdrop" @click.stop="levelPopupId = null"></div>
                                     <div v-if="levelPopupId === p.id" class="level-popup card shadow-sm">
-                                        <button type="button" class="btn btn-sm text-start" :class="p.level === 'A' ? 'btn-success' : 'btn-outline-success'" @click.stop="setLevel(p, 'A')">
-                                            <i class="bi bi-battery-full"></i> Class A
-                                        </button>
-                                        <button type="button" class="btn btn-sm text-start" :class="p.level === 'B' ? 'btn-info' : 'btn-outline-info'" @click.stop="setLevel(p, 'B')">
-                                            <i class="bi bi-battery-half"></i> Class B
-                                        </button>
-                                        <button type="button" class="btn btn-sm text-start" :class="p.level === 'C' ? 'btn-secondary' : 'btn-outline-secondary'" @click.stop="setLevel(p, 'C')">
-                                            <i class="bi bi-battery"></i> Class C
+                                        <button v-for="o in levelOptions" :key="o.level" type="button" class="btn btn-sm text-start"
+                                                :class="shownLevel(p) === o.level ? 'btn-' + o.color : 'btn-outline-' + o.color"
+                                                @click.stop="setLevel(p, o.level)">
+                                            <i class="bi" :class="o.icon"></i> Class {{ o.level }}
                                         </button>
                                     </div>
                                 </span>
@@ -926,9 +968,7 @@ const TabSelection = {
                                 </div>
                                 <div class="col-4">
                                     <select class="form-select form-select-sm" v-model="editLevel">
-                                        <option value="A">Class A</option>
-                                        <option value="B">Class B</option>
-                                        <option value="C">Class C</option>
+                                        <option v-for="o in levelOptions" :key="o.level" :value="o.level">Class {{ o.level }}</option>
                                     </select>
                                 </div>
                                 <div class="col-12 d-flex flex-wrap align-items-center gap-2 small">
@@ -968,20 +1008,12 @@ const TabSelection = {
                     </div>
                     <div class="modal-body">
                         <p class="mb-3">You can quickly change any player's level by tapping the <strong>battery icon</strong> next to their name.</p>
-                        <p class="mb-3"><template v-if="tournamentMode">Aim for an equal number of Class A, Class B, and Class C players. (e.g., 8 Class A, 8 Class B, 8 Class C).</template><template v-else>Aim for roughly 25% Class A, 50% Class B, and 25% Class C players. (e.g., 5 Class A, 10 Class B, 5 Class C).</template></p>
+                        <p class="mb-3"><template v-if="tournamentMode && teamSize === 8">Aim for an equal number of Class A, Class B, Class C, and Class D players. (e.g., 8 Class A, 8 Class B, 8 Class C, 8 Class D).</template><template v-else-if="tournamentMode">Aim for an equal number of Class A, Class B, and Class C players. (e.g., 8 Class A, 8 Class B, 8 Class C).</template><template v-else>Aim for roughly 25% Class A, 50% Class B, and 25% Class C players. (e.g., 5 Class A, 10 Class B, 5 Class C).</template></p>
                         <div class="text-center mb-3">
                             <div class="d-inline-flex flex-column gap-2 p-3 border rounded bg-light" style="min-width: 160px;">
-                                <div class="d-flex align-items-center gap-2">
-                                    <i class="bi bi-battery-full text-success fs-5"></i>
-                                    <span><strong>Class A</strong> — Expert</span>
-                                </div>
-                                <div class="d-flex align-items-center gap-2">
-                                    <i class="bi bi-battery-half text-info fs-5"></i>
-                                    <span><strong>Class B</strong> — Intermediate</span>
-                                </div>
-                                <div class="d-flex align-items-center gap-2">
-                                    <i class="bi bi-battery text-secondary fs-5"></i>
-                                    <span><strong>Class C</strong> — Beginner</span>
+                                <div v-for="o in levelOptions" :key="o.level" class="d-flex align-items-center gap-2">
+                                    <i class="bi fs-5" :class="[o.icon, 'text-' + o.color]"></i>
+                                    <span><strong>Class {{ o.level }}</strong> — {{ o.label }}</span>
                                 </div>
                             </div>
                         </div>
@@ -1116,20 +1148,10 @@ const TabSelection = {
                                     </button>
                                 </div>
                                 <div class="btn-group btn-group-sm" role="group">
-                                    <button type="button" class="btn"
-                                            :class="row.level === 'A' ? 'btn-success' : 'btn-outline-success'"
-                                            @click="row.level = 'A'">
-                                        <i class="bi bi-battery-full"></i> A
-                                    </button>
-                                    <button type="button" class="btn"
-                                            :class="row.level === 'B' ? 'btn-info' : 'btn-outline-info'"
-                                            @click="row.level = 'B'">
-                                        <i class="bi bi-battery-half"></i> B
-                                    </button>
-                                    <button type="button" class="btn"
-                                            :class="row.level === 'C' ? 'btn-secondary' : 'btn-outline-secondary'"
-                                            @click="row.level = 'C'">
-                                        <i class="bi bi-battery"></i> C
+                                    <button v-for="o in levelOptions" :key="o.level" type="button" class="btn"
+                                            :class="row.level === o.level ? 'btn-' + o.color : 'btn-outline-' + o.color"
+                                            @click="row.level = o.level">
+                                        <i class="bi" :class="o.icon"></i> {{ o.level }}
                                     </button>
                                 </div>
                             </div>

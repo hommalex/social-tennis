@@ -13,16 +13,18 @@ const TournamentTeams = {
 
         const generateId = () => Math.random().toString(36).slice(2, 10);
 
-        // Map player level (A best, B mid, C lowest) to a numeric strength score.
+        // Map player level (A best ... D lowest) to a numeric strength score.
         // Ghost placeholders have no level and count as the weakest.
         const getScore = (p) => {
             if (!p || p.isGhost) return 0;
-            if (p.level === 'A') return 3;
-            if (p.level === 'C') return 1;
-            return 2; // 'B' or unset
+            return { A: 4, B: 3, C: 2, D: 1 }[p.level] || 3; // unset counts as B
         };
 
         const teams = computed(() => props.data?.tournament?.teams || []);
+
+        // Team format chosen on the Players tab: 6 (3M + 3F) or 8 (4M + 4F).
+        const teamSize = computed(() => props.data?.tournament?.teamSize === 8 ? 8 : 6);
+        const perGender = computed(() => teamSize.value / 2);
 
         // allPlayers includes real players + any ghost placeholders
         const allPlayers = computed(() => [
@@ -45,7 +47,7 @@ const TournamentTeams = {
             const tiers = {};
             if (!props.selected?.length) return tiers;
             props.selected.forEach(p => {
-                tiers[p.id] = p.level === 'A' ? 'high' : p.level === 'C' ? 'low' : 'mid';
+                tiers[p.id] = p.level === 'A' ? 'high' : p.level === 'C' ? 'low' : p.level === 'D' ? 'lowest' : 'mid';
             });
             return tiers;
         });
@@ -56,6 +58,7 @@ const TournamentTeams = {
             const tier = playerTiers.value[playerId];
             if (tier === 'high') return { icon: 'bi-battery-full', color: 'text-success' };
             if (tier === 'mid') return { icon: 'bi-battery-half', color: 'text-warning' };
+            if (tier === 'lowest') return { icon: 'bi-battery', color: 'text-danger' };
             return { icon: 'bi-battery', color: 'text-secondary' };
         };
 
@@ -87,15 +90,15 @@ const TournamentTeams = {
                 if (!ok) return;
             }
 
-            // Always create teams of exactly 6 — fill short teams with Ghost players
-            const numTeams = Math.max(4, Math.ceil(props.selected.length / 6));
-            const totalSlots = numTeams * 6;
+            // Always create full teams of the chosen size — fill short teams with Ghost players
+            const size = teamSize.value;
+            const numTeams = Math.max(4, Math.ceil(props.selected.length / size));
+            const totalSlots = numTeams * size;
             const numGhosts = totalSlots - props.selected.length;
 
-            // Work out ghost gender split to get as close to 3M+3F per team as possible
+            // Work out ghost gender split to get as close to half men, half women per team as possible
             const malesCount = props.selected.filter(p => p.gender !== 'Female').length;
-            const femalesCount = props.selected.filter(p => p.gender === 'Female').length;
-            const targetPerGender = numTeams * 3;
+            const targetPerGender = numTeams * perGender.value;
             const ghostMaleCount = Math.max(0, Math.min(numGhosts, targetPerGender - malesCount));
             const ghostFemaleCount = numGhosts - ghostMaleCount;
 
@@ -230,7 +233,7 @@ const TournamentTeams = {
         };
 
         return {
-            teams, movingPlayer, unassignedPlayers, hasGames,
+            teams, teamSize, perGender, movingPlayer, unassignedPlayers, hasGames,
             getPlayer, getTierData,
             autoGenerateTeams,
             startMoving, swapWithPlayer, unassignPlayer,
@@ -241,7 +244,10 @@ const TournamentTeams = {
     template: `
     <div>
         <div class="d-flex justify-content-between align-items-center mb-3">
-            <h4 class="card-title text-success mb-0"><i class="bi bi-people-fill"></i> Teams</h4>
+            <h4 class="card-title text-success mb-0">
+                <i class="bi bi-people-fill"></i> Teams
+                <small class="text-muted fs-6 fw-normal">of {{ teamSize }} · {{ perGender }} rounds</small>
+            </h4>
             <button class="btn btn-sm btn-success" @click="autoGenerateTeams">
                 <i class="bi bi-shuffle"></i> Auto-Generate Teams
             </button>
@@ -298,7 +304,8 @@ const TournamentTeams = {
         <div v-if="teams.length === 0" class="text-center text-muted py-5">
             <i class="bi bi-people display-4"></i>
             <p class="mt-2">No teams yet. Click <strong>Auto-Generate Teams</strong> to create balanced teams.</p>
-            <p class="small">Teams of 6 (3M + 3F), balanced by skill. Ghost players fill any missing slots.</p>
+            <p class="small">Teams of {{ teamSize }} ({{ perGender }}M + {{ perGender }}F), balanced by skill. Ghost players fill any missing slots.</p>
+            <p class="small">Change the team format on the Players tab.</p>
         </div>
 
         <!-- Teams Grid -->

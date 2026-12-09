@@ -283,18 +283,23 @@ const TabGames = {
         watch(() => props.data, loadExistingGames, { deep: true });
         onMounted(loadExistingGames);
 
+        // Social games use three classes. Class D (only offered for teams of 8
+        // in the team tournament) counts as C here; unset counts as B.
+        const socialLevel = (p) => (p?.level === 'D' ? 'C' : (p?.level || 'B'));
+
         // Map player level (A best, B mid, C lowest) to a numeric strength score.
         const getScore = (p) => {
             if (!p) return 2;
-            if (p.level === 'A') return 3;
-            if (p.level === 'C') return 1;
+            const level = socialLevel(p);
+            if (level === 'A') return 3;
+            if (level === 'C') return 1;
             return 2; // 'B' or unset
         };
 
         // Map a player level directly to a tier.
         const levelToTier = (level) => {
             if (level === 'A') return 'high';
-            if (level === 'C') return 'low';
+            if (level === 'C' || level === 'D') return 'low';
             return 'mid'; // 'B' or unset
         };
 
@@ -313,7 +318,7 @@ const TabGames = {
         const getBatteryData = (player) => {
             if (!player) return { icon: 'bi-battery', color: 'text-secondary', title: 'N/A' };
             
-            const level = player.level || 'B';
+            const level = socialLevel(player);
 
             if (level === 'A') return { icon: 'bi-battery-full', color: 'text-success', title: 'Class A' };
             if (level === 'C') return { icon: 'bi-battery', color: 'text-secondary', title: 'Class C' };
@@ -471,7 +476,7 @@ const TabGames = {
 
         const sameClass = (a, b) =>
             (a.gender || 'Male') === (b.gender || 'Male') &&
-            (a.level || 'B') === (b.level || 'B');
+            socialLevel(a) === socialLevel(b);
 
         /** Every doubles slot in an awaiting game of this round, with its occupant. */
         const swappableSlots = (round, rIdx) => {
@@ -932,7 +937,7 @@ const TabGames = {
                             for (let j = i + 1; j < candidatePool.length; j++) {
                                 const p1 = candidatePool[i], p2 = candidatePool[j];
                                 let s = 0;
-                                if ((p1.level || 'B') !== (p2.level || 'B')) s += 1000;
+                                if (socialLevel(p1) !== socialLevel(p2)) s += 1000;
                                 if (gameHistory[p1.id].has(p2.id)) s += 100;
                                 if (s < minScore) { minScore = s; bestI = i; bestJ = j; }
                             }
